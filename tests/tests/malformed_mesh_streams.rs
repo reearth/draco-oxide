@@ -160,6 +160,29 @@ fn a_split_symbol_count_beyond_the_symbols_is_rejected() {
 }
 
 #[test]
+fn a_symbol_stream_that_ends_before_its_last_symbol_is_rejected() {
+    // Eight symbols fit the one byte only if all of them are one bit long, and
+    // these are three bits each.
+    let mut bytes = stream_to_splits(&Counts {
+        vertices: 24,
+        faces: 8,
+        symbols: 8,
+        split_symbols: 0,
+    });
+    leb128_write(0, &mut bytes); // topology splits
+    leb128_write(1, &mut bytes); // symbol bytes
+    bytes.write_u8(0xFF); // E symbols
+    bytes.write_u8(255); // start faces
+    leb128_write(1, &mut bytes);
+    bytes.write_u8(1);
+    let err = rejection(&bytes);
+    assert!(
+        err.contains("symbol stream ends before its last symbol"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
 fn the_same_stream_with_sound_counts_decodes_its_connectivity() {
     // With sound counts the same bytes get through the connectivity and fail
     // only where the attribute section should start, so the streams above are

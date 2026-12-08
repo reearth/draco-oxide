@@ -18,7 +18,7 @@ fn start_rabs<'a>(reader: &mut Reader<'a>) -> Result<RabsDecoder<'a>, Err> {
     RabsDecoder::new(rev, prob_zero)
 }
 
-/// LSB-first bit reader.
+/// LSB-first bit reader. A read past the last byte yields `None`.
 struct BitSource<'a> {
     bytes: &'a [u8],
     byte_pos: usize,
@@ -34,22 +34,22 @@ impl<'a> BitSource<'a> {
         }
     }
 
-    fn read_bit(&mut self) -> u32 {
-        let bit = (self.bytes[self.byte_pos] >> self.bit_pos) & 1;
+    fn read_bit(&mut self) -> Option<u32> {
+        let bit = (*self.bytes.get(self.byte_pos)? >> self.bit_pos) & 1;
         self.bit_pos += 1;
         if self.bit_pos == 8 {
             self.bit_pos = 0;
             self.byte_pos += 1;
         }
-        bit as u32
+        Some(bit as u32)
     }
 
-    fn read_bits(&mut self, n: u8) -> u32 {
+    fn read_bits(&mut self, n: u8) -> Option<u32> {
         let mut value = 0;
         for i in 0..n {
-            value |= self.read_bit() << i;
+            value |= self.read_bit()? << i;
         }
-        value
+        Some(value)
     }
 }
 
@@ -90,7 +90,7 @@ pub fn decode_topology_splits(reader: &mut Reader<'_>) -> Result<Vec<TopologySpl
         let edge_bytes = reader.read_bytes(num_splits.div_ceil(8))?;
         let mut bits = BitSource::new(edge_bytes);
         for split in &mut splits {
-            split.source_edge_right = bits.read_bit() & 1 == 1;
+            split.source_edge_right = bits.read_bit() == Some(1);
         }
     }
 
@@ -362,10 +362,12 @@ impl<'a> StandardTraversalDecoder<'a> {
 
 impl TraversalDecoder for StandardTraversalDecoder<'_> {
     fn decode_symbol(&mut self) -> Result<Symbol, Err> {
-        if self.symbols.read_bit() == 0 {
+        const EXHAUSTED: Err =
+            Err::MalformedConnectivity("symbol stream ends before its last symbol");
+        if self.symbols.read_bit().ok_or(EXHAUSTED)? == 0 {
             return Ok(Symbol::C);
         }
-        let suffix = self.symbols.read_bits(2);
+        let suffix = self.symbols.read_bits(2).ok_or(EXHAUSTED)?;
         Ok(match 1 | (suffix << 1) {
             1 => Symbol::S,
             3 => Symbol::L,
