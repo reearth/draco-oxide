@@ -64,6 +64,10 @@ pub struct TopologySplit {
 /// one edge bit per split.
 pub fn decode_topology_splits(reader: &mut Reader<'_>) -> Result<Vec<TopologySplit>, Err> {
     let num_splits = leb128_read(reader)? as usize;
+    // Each split is two varints, a byte or more each.
+    if num_splits > reader.remaining() / 2 {
+        return Err(Err::MalformedConnectivity("split count exceeds the stream"));
+    }
     let mut splits = Vec::with_capacity(num_splits);
 
     let mut last_source = 0usize;
@@ -338,8 +342,18 @@ pub struct StandardTraversalDecoder<'a> {
 }
 
 impl<'a> StandardTraversalDecoder<'a> {
-    pub fn start(reader: &mut Reader<'a>, num_attribute_data: usize) -> Result<Self, Err> {
+    pub fn start(
+        reader: &mut Reader<'a>,
+        num_attribute_data: usize,
+        num_symbols: usize,
+    ) -> Result<Self, Err> {
         let symbol_len = leb128_read(reader)? as usize;
+        // A symbol is one bit or three, so the symbol bytes bound the count.
+        if num_symbols > symbol_len.saturating_mul(8) {
+            return Err(Err::MalformedConnectivity(
+                "symbol count exceeds the symbol stream",
+            ));
+        }
         let symbols = BitSource::new(reader.read_bytes(symbol_len)?);
         let shared = SharedStreams::read(reader, num_attribute_data)?;
         Ok(Self { symbols, shared })
