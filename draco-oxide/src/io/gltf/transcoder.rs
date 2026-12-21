@@ -492,16 +492,12 @@ impl GltfTranscoder {
         // Extract geometry
         let mut geometry = self.extract_geometry(json, buffer, primitive)?;
 
-        // Capture counts before building mesh
-        let vertex_count = geometry.positions.len();
-        let indices_count = geometry.indices.len();
-
         // Build Mesh (also assigns draco_attribute_ids in correct order)
         let mesh = self.build_mesh(&mut geometry)?;
 
         // Compress
         let mut compressed = Vec::new();
-        crate::encode::encode_mesh(mesh, &mut compressed, self.config.draco.clone())
+        let info = crate::encode::encode_mesh(mesh, &mut compressed, self.config.draco.clone())
             .map_err(|e| SkipReason::Error(Error::DracoEncode(e)))?;
 
         // Append to buffer
@@ -530,8 +526,8 @@ impl GltfTranscoder {
                 })
                 .collect(),
             original_accessor_indices: geometry.original_accessor_indices,
-            vertex_count,
-            indices_count,
+            vertex_count: info.num_points,
+            indices_count: info.num_faces * 3,
         }))
     }
 
@@ -1040,6 +1036,68 @@ mod tests {
             json_str.contains("KHR_draco_mesh_compression"),
             "Output should contain Draco extension"
         );
+    }
+
+    /// A unit quad where point 4 aliases point 0, point 5 is unreferenced,
+    /// and the last two faces are a duplicate and a degenerate face: the
+    /// output accessors must carry the counts of the encoded mesh.
+    #[test]
+    fn accessor_counts_match_the_encoded_mesh() {
+        let positions: [[f32; 3]; 6] = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [5.0, 5.0, 5.0],
+        ];
+        let indices: [u32; 12] = [0, 1, 2, 4, 2, 3, 0, 1, 2, 0, 0, 1];
+        let mut buffer = Vec::new();
+        for p in positions.iter().flatten() {
+            buffer.extend_from_slice(&p.to_le_bytes());
+        }
+        let positions_len = buffer.len();
+        for i in indices {
+            buffer.extend_from_slice(&i.to_le_bytes());
+        }
+        let json = json!({
+            "asset": { "version": "2.0" },
+            "buffers": [{ "byteLength": buffer.len() }],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": positions_len },
+                { "buffer": 0, "byteOffset": positions_len, "byteLength": buffer.len() - positions_len }
+            ],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 6, "type": "VEC3",
+                  "min": [0.0, 0.0, 0.0], "max": [5.0, 5.0, 5.0] },
+                { "bufferView": 1, "componentType": 5125, "count": 12, "type": "SCALAR" }
+            ],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }] }]
+        });
+        let mut input = Vec::new();
+        glb::write_glb(&mut input, json.to_string().as_bytes(), &buffer).unwrap();
+
+        let (output, _) = GltfTranscoder::default()
+            .transcode_to_glb(&input)
+            .expect("transcode");
+        let parsed = glb::parse_glb(&output).expect("parse output");
+        let out: Value = serde_json::from_slice(&parsed.json).unwrap();
+        let prim = &out["meshes"][0]["primitives"][0];
+        let count =
+            |idx: &Value| out["accessors"][idx.as_u64().unwrap() as usize]["count"].as_u64();
+        assert_eq!(count(&prim["attributes"]["POSITION"]), Some(4));
+        assert_eq!(count(&prim["indices"]), Some(6));
+
+        let view = &out["bufferViews"][prim["extensions"]["KHR_draco_mesh_compression"]
+            ["bufferView"]
+            .as_u64()
+            .unwrap() as usize];
+        let offset = view["byteOffset"].as_u64().unwrap_or(0) as usize;
+        let len = view["byteLength"].as_u64().unwrap() as usize;
+        let decoded =
+            crate::decode::decode_mesh(&parsed.buffer[offset..offset + len]).expect("decode");
+        assert_eq!(decoded.faces.len() * 3, 6);
+        assert_eq!(decoded.attributes[0].len(), 4);
     }
 
     #[test]

@@ -336,6 +336,17 @@ pub enum Err {
     PointCloudInput,
 }
 
+/// Counts of the mesh as written to the stream, which is what a decoder
+/// reconstructs. They can differ from the input mesh: degenerate and duplicate
+/// faces are dropped, and non-manifold points are split.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EncodedMeshInfo {
+    /// The number of points.
+    pub num_points: usize,
+    /// The number of faces.
+    pub num_faces: usize,
+}
+
 /// The mesh encoder. A single instance is meant to be reused across encodes
 /// so it can share resources between runs.
 #[derive(Default)]
@@ -347,8 +358,14 @@ impl Encoder {
         Self {}
     }
 
-    /// Encodes the input mesh into a provided byte stream using the provided configuration.
-    pub fn encode_mesh<W>(&mut self, mesh: Mesh, writer: &mut W, cfg: Config) -> Result<(), Err>
+    /// Encodes the input mesh into a provided byte stream using the provided
+    /// configuration, and returns the counts of the encoded mesh.
+    pub fn encode_mesh<W>(
+        &mut self,
+        mesh: Mesh,
+        writer: &mut W,
+        cfg: Config,
+    ) -> Result<EncodedMeshInfo, Err>
     where
         W: ByteWriter,
     {
@@ -372,8 +389,9 @@ impl Encoder {
 }
 
 /// Encodes the input mesh into a provided byte stream using the provided
-/// configuration, with a freshly constructed [`Encoder`].
-pub fn encode_mesh<W>(mesh: Mesh, writer: &mut W, cfg: Config) -> Result<(), Err>
+/// configuration, with a freshly constructed [`Encoder`], and returns the
+/// counts of the encoded mesh.
+pub fn encode_mesh<W>(mesh: Mesh, writer: &mut W, cfg: Config) -> Result<EncodedMeshInfo, Err>
 where
     W: ByteWriter,
 {
@@ -393,7 +411,7 @@ where
     Encoder::new().encode_point_cloud(pc, writer, cfg)
 }
 
-fn encode_impl<W>(mesh: Mesh, writer: &mut W, cfg: Config) -> Result<(), Err>
+fn encode_impl<W>(mesh: Mesh, writer: &mut W, cfg: Config) -> Result<EncodedMeshInfo, Err>
 where
     W: ByteWriter,
 {
@@ -435,6 +453,10 @@ where
     }
 
     let (ds, pos_corner_table) = ds::build_global_ds(faces, &mut attributes);
+    let info = EncodedMeshInfo {
+        num_points: ds.num_points(),
+        num_faces: ds.num_faces(),
+    };
     let mut adss = ds::build_attribute_ds(&ds, &pos_corner_table, attributes);
 
     // Encode connectivity
@@ -446,7 +468,7 @@ where
 
     debug_write!("All done", writer);
 
-    Ok(())
+    Ok(info)
 }
 
 #[cfg(test)]

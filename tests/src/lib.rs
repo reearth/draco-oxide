@@ -677,7 +677,7 @@ fn encode_oxide_with_timeout(
         }
         let mut buf = Vec::new();
         let result = oxide_encode_fn(mesh, &mut buf, cfg)
-            .map(|()| buf)
+            .map(|_| buf)
             .map_err(|e| format!("encode failed: {e:?}"));
         let _ = tx.send(WorkerMsg::Done(result));
     });
