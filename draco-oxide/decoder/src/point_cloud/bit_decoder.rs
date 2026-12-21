@@ -132,8 +132,8 @@ impl<'a> BitDecoder<'a> for FoldedBitDecoder<'a> {
 
     fn decode_lsb32(&mut self, nbits: u32) -> Result<u32, Err> {
         let mut value = 0;
-        for i in 0..nbits as usize {
-            value = (value << 1) | self.folded[i].decode_bit() as u32;
+        for ctx in &mut self.folded[..nbits as usize] {
+            value = (value << 1) | ctx.decode_bit() as u32;
         }
         Ok(value)
     }
