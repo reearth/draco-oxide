@@ -211,6 +211,11 @@ impl<'a> RansSymbolDecoder<'a> {
         precision: usize,
     ) -> Result<Self, Err> {
         let num_symbols = leb128_read(reader)? as usize;
+        // One table byte covers at most 64 symbols (a zero run), so the bytes
+        // left bound the alphabet. The reference decoder checks the same.
+        if num_symbols / 64 > reader.remaining() {
+            return Err(Err::AllocationTooLarge("rANS alphabet size"));
+        }
         let mut freq_counts = vec![0usize; num_symbols];
 
         let mut i = 0;
@@ -279,6 +284,26 @@ mod tests {
                 assert_eq!(decoded, symbols);
             }
         }
+    }
+
+    #[test]
+    fn an_alphabet_beyond_the_stream_is_rejected() {
+        // The alphabet size, then three bytes of table: enough for 192
+        // symbols, and for nothing like the 2^30 the stream declares.
+        let stream = [0x80u8, 0x80, 0x80, 0x80, 0x04, 0xFF, 0xFF, 0xFF];
+        let mut reader = Reader::new(&stream);
+        assert!(matches!(
+            RansSymbolDecoder::new(&mut reader, 1, 12),
+            Err(Err::AllocationTooLarge(_))
+        ));
+
+        // 192 symbols is what three bytes can state, so that size is read.
+        let stream = [0xC0u8, 0x01, 0xFF, 0xFF, 0xFF];
+        let mut reader = Reader::new(&stream);
+        assert!(!matches!(
+            RansSymbolDecoder::new(&mut reader, 1, 12),
+            Err(Err::AllocationTooLarge(_))
+        ));
     }
 
     #[test]

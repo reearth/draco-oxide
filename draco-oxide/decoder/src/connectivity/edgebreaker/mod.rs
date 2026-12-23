@@ -29,6 +29,40 @@ struct Counts {
     num_encoded_split_symbols: usize,
 }
 
+impl Counts {
+    /// Rejects counts that no walk can produce, before they size the corner
+    /// table and the vertex arrays.
+    ///
+    /// Every symbol builds one face, and the walk ends with at most one start
+    /// face per E symbol, so the faces lie between the symbol count and twice
+    /// it. A face has three corners, so it brings at most three vertices, and
+    /// the split symbols are among the symbols. The reference decoder makes the
+    /// same checks, with a tighter upper bound on the faces.
+    fn check(&self) -> Result<(), Err> {
+        if self.num_encoded_symbols > self.num_faces {
+            return Err(Err::MalformedConnectivity(
+                "encoded symbol count exceeds face count",
+            ));
+        }
+        if self.num_faces > self.num_encoded_symbols.saturating_mul(2) {
+            return Err(Err::MalformedConnectivity(
+                "face count exceeds twice the symbol count",
+            ));
+        }
+        if self.num_encoded_vertices > self.num_faces.saturating_mul(3) {
+            return Err(Err::MalformedConnectivity(
+                "vertex count exceeds three per face",
+            ));
+        }
+        if self.num_encoded_split_symbols > self.num_encoded_symbols {
+            return Err(Err::MalformedConnectivity(
+                "split symbol count exceeds the symbol count",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Decodes edgebreaker connectivity, leaving the reader at the attribute
 /// section.
 pub fn decode(reader: &mut Reader<'_>) -> Result<EdgebreakerConnectivity, Err> {
@@ -45,13 +79,18 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<EdgebreakerConnectivity, Err> {
     if counts.num_attribute_data > 8 {
         return Err(Err::Unimplemented);
     }
+    counts.check()?;
 
     let splits = decode_topology_splits(reader)?;
     let max_num_vertices = counts.num_encoded_vertices + counts.num_encoded_split_symbols;
 
     match traversal_type {
         TRAVERSAL_STANDARD => {
-            let traversal = StandardTraversalDecoder::start(reader, counts.num_attribute_data)?;
+            let traversal = StandardTraversalDecoder::start(
+                reader,
+                counts.num_attribute_data,
+                counts.num_encoded_symbols,
+            )?;
             decode_with(traversal, &counts, splits)
         }
         TRAVERSAL_VALENCE => {

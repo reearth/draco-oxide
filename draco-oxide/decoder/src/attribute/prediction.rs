@@ -60,9 +60,18 @@ pub(crate) fn decode_flip_metadata(
 /// Decodes the texture-coordinate orientation metadata: a u32 count, then one
 /// delta-coded bit per recorded orientation (a zero bit toggles the running
 /// value, anchored at `true`). The decoded vector is in reverse traversal order;
-/// consume it by popping from the back.
-pub(crate) fn decode_orientation_metadata(reader: &mut Reader<'_>) -> Result<Vec<bool>, Err> {
+/// consume it by popping from the back. A value records at most one
+/// orientation, so `num_values` bounds a well-formed count.
+pub(crate) fn decode_orientation_metadata(
+    reader: &mut Reader<'_>,
+    num_values: usize,
+) -> Result<Vec<bool>, Err> {
     let count = reader.read_u32()? as usize;
+    if count > num_values {
+        return Err(Err::MalformedAttribute(
+            "orientation count exceeds the attribute's value count",
+        ));
+    }
     let zero_prob = reader.read_u8()?;
     let mut rabs = rabs_over_substream(reader, zero_prob)?;
     let mut last = true;
@@ -245,5 +254,34 @@ where
             Predictor::TexCoords(scheme) => dispatch.run(scheme),
             Predictor::Normal(scheme) => dispatch.run(scheme),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Orientation metadata declaring `count` orientations over a one-byte
+    /// rabs stream.
+    fn orientation_metadata(count: u32) -> Vec<u8> {
+        let mut bytes = count.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&[128, 1, 0]);
+        bytes
+    }
+
+    #[test]
+    fn an_orientation_count_beyond_the_values_is_rejected() {
+        let bytes = orientation_metadata(u32::MAX);
+        assert!(matches!(
+            decode_orientation_metadata(&mut Reader::new(&bytes), 100),
+            Err(Err::MalformedAttribute(_))
+        ));
+    }
+
+    #[test]
+    fn an_orientation_per_value_is_read() {
+        let bytes = orientation_metadata(100);
+        let orientations = decode_orientation_metadata(&mut Reader::new(&bytes), 100).unwrap();
+        assert_eq!(orientations.len(), 100);
     }
 }
