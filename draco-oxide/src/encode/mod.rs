@@ -453,11 +453,15 @@ where
     }
 
     let (ds, pos_corner_table) = ds::build_global_ds(faces, &mut attributes);
+    let mut adss = ds::build_attribute_ds(&ds, &pos_corner_table, attributes);
+    let num_points = match cfg.connectivity {
+        ConnectivityConfig::Sequential(_) => ds.num_points(),
+        _ => ds::count_decoded_points(&ds, &pos_corner_table, &adss),
+    };
     let info = EncodedMeshInfo {
-        num_points: ds.num_points(),
+        num_points,
         num_faces: ds.num_faces(),
     };
-    let mut adss = ds::build_attribute_ds(&ds, &pos_corner_table, attributes);
 
     // Encode connectivity
     let corners_of_edgebreaker = connectivity::encode_connectivity(&mut adss, writer, &cfg)?;
