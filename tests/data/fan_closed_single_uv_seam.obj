@@ -1,0 +1,22 @@
+# A closed fan of four triangles around the center vertex V (v 1). The normal
+# changes across V-C and V-A, splitting V into two normal sectors. The UV
+# differs only at B (v 3), so V-B is the single UV seam of the fan. A single
+# seam in a closed fan leaves V one UV vertex, so V decodes to two points and
+# the mesh to nine.
+v 0 0 0
+v 1 0 0
+v 0 1 0
+v -1 0 0
+v 0 -1 0
+vt 0.5 0.5
+vt 1 0.5
+vt 0.5 1
+vt 0.4 1
+vt 0 0.5
+vt 0.5 0
+vn 0 0 1
+vn 0 0.6 0.8
+f 1/1/1 2/2/1 3/3/1
+f 1/1/1 3/4/1 4/5/1
+f 1/1/2 4/5/2 5/6/2
+f 1/1/2 5/6/2 2/2/2

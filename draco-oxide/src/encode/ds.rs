@@ -67,6 +67,90 @@ pub(crate) fn build_attribute_ds<'a>(
         .collect()
 }
 
+/// Counts the points a decoder reconstructs from an Edgebreaker stream.
+///
+/// The decoder rebuilds each non-position attribute's vertices from the seam
+/// bits: walking a vertex fan, a seam starts a new attribute vertex, except
+/// that a closed fan with a single seam of that attribute stays one vertex. It
+/// then starts a new point wherever any attribute's vertex changes. With `k`
+/// such changes counted cyclically, an open fan yields `1 + k` points and a
+/// closed one `max(k, 1)`.
+pub(crate) fn count_decoded_points(
+    ds: &DS,
+    pos_corner_table: &CornerTable,
+    adss: &[AttributeDS<'_>],
+) -> usize {
+    let seam_tables = adss
+        .iter()
+        .filter(|ads| ads.att_data().get_attribute_type() != AttributeType::Position)
+        .map(|ads| ads.corner_table())
+        .filter(|ct| ct.has_interior_seams())
+        .collect::<Vec<_>>();
+    let num_corners = ds.num_corners();
+    let mut visited = vec![false; num_corners];
+    let mut fan_edges: Vec<CornerIdx> = Vec::new();
+    let mut seams_per_att = vec![0usize; seam_tables.len()];
+    let mut num_points = 0;
+
+    for start in 0..num_corners {
+        if visited[start] {
+            continue;
+        }
+        let start = CornerIdx::from(start);
+
+        let mut first_c = start;
+        let mut is_closed = false;
+        while let Some(l) = pos_corner_table.swing_left(first_c) {
+            if l == start {
+                is_closed = true;
+                break;
+            }
+            first_c = l;
+        }
+
+        // `fan_edges` holds, for each edge between two consecutive corners of
+        // the fan, the corner opposite it; a closed fan includes the edge that
+        // wraps from its last corner back to `first_c`.
+        fan_edges.clear();
+        visited[usize::from(first_c)] = true;
+        let mut prev_c = first_c;
+        while let Some(curr) = pos_corner_table.swing_right(prev_c) {
+            fan_edges.push(curr.next());
+            if curr == first_c {
+                break;
+            }
+            visited[usize::from(curr)] = true;
+            prev_c = curr;
+        }
+
+        if seam_tables.is_empty() {
+            num_points += 1;
+            continue;
+        }
+        for (count, ct) in seams_per_att.iter_mut().zip(&seam_tables) {
+            *count = fan_edges
+                .iter()
+                .filter(|&&e| ct.is_corner_opposite_to_seam_edge(e))
+                .count();
+        }
+        let changes = fan_edges
+            .iter()
+            .filter(|&&e| {
+                seam_tables.iter().zip(&seams_per_att).any(|(ct, &count)| {
+                    ct.is_corner_opposite_to_seam_edge(e) && (!is_closed || count >= 2)
+                })
+            })
+            .count();
+        num_points += if is_closed {
+            changes.max(1)
+        } else {
+            1 + changes
+        };
+    }
+
+    num_points
+}
+
 /// Builds a single attribute data structure for the given attribute, the global data structure and
 /// the position corner table.
 /// The input manifold (ds and pos_corner_table) is assumed to be a disjoint union of manifolds with boundary.
